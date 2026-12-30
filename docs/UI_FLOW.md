@@ -1,27 +1,27 @@
 # UI Flow & Specifications
 
 ## Target Users
-Non-technical office staff (administrative team). Language: Indonesian.
+Non-technical office staff (administrative team). Language: Indonesian, plain wording, no technical jargon.
 
-## Three Main Views
+## Three Main Views (per user requirement)
 1. **Halaman Unggah (Upload View)**
-   - Drag-and-drop or file picker for PDFs, scans, and photos.
-   - Immediate feedback on file status (processing, success, error).
-   - Category tag selection (Surat, Invoice, Kontrak, Kebijakan).
+   - Drag-and-drop or file picker for PDFs, scans, and phone photos (`POST /upload`).
+   - Category (`letter`, `invoice`, `contract`, `policy`, optional `minutes`) and language (`id`, `en`) selection (**Proposal**).
+   - Clear status feedback (`queued`, `processing`, `parsed`, `error`) via `GET /documents/{document_id}`.
 
 2. **Halaman Chat & Sumber (Chat View)**
-   - Conversational interface in Indonesian.
-   - Response display with expandable **Sumber (Sources)** cards showing exact snippets and file links.
-   - Visual distinction between direct answers and agent actions.
+   - Conversational interface in Indonesian (`POST /chat`).
+   - Expandable **Sumber (Sources)** cards showing `file`, `page`, and `snippet`.
+   - Links/badges to open pending drafts when actions are proposed.
 
 3. **Halaman Konfirmasi (Confirmation View)**
-   - Dedicated review screen or modal for draft actions (e.g., vendor emails, task assignments).
-   - Clear diff/preview of what will be sent or saved.
-   - Prominent **"Setujui & Kirim" (Approve & Send)** and **"Tolak" (Reject)** buttons.
-   - Explicit warning banner: *"Tidak ada tindakan final yang dilakukan tanpa persetujuan Anda."*
+   - Dedicated review view/modal for pending `drafts` (`email`, `reminder`, `task`, `routing`).
+   - Preview of `draft_type`, `department`, `recipient`, and full `content`.
+   - Prominent **"Setujui & Kirim"** (`approve`) and **"Tolak"** (`reject`) buttons (`POST /confirm/{draft_id}`).
+   - Explicit banner: *"Tidak ada tindakan final yang dilakukan tanpa persetujuan Anda."*
 
 ## States & Responsiveness
-- **Loading**: Skeleton loaders or descriptive spinners ("Membaca dokumen...", "Mencari aturan...").
-- **Error**: Clear messages with retry actions (handling rate limits gracefully).
-- **Empty**: Helpful starter prompts.
-- **Responsiveness**: Desktop-first layout, fully readable on tablet/mobile screens.
+- **Loading:** Plain Indonesian labels (Proposal: *"Membaca dokumen..."*, *"Mencari aturan..."*).
+- **Error:** Plain Indonesian messages with retry button for `retryable: true` errors (e.g., Gemini rate limit).
+- **Empty:** Helpful starter prompts in Indonesian (**Proposal**).
+- **Responsiveness:** Desktop-first layout, readable on mobile screens.

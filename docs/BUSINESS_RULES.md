@@ -24,9 +24,21 @@ Case study PT Contoh Sejahtera (`docs/PRD.md` sections 2–4) and decisions in `
 - Zero final actions without user confirmation (PRD metric target: `0`).
 
 ## Roles (Decision)
-- `admin`: full access.
-- `finance_manager`: finance access; required approver for payments above IDR 10,000,000.
-- `employee`: department-scoped access — exact visibility rule **TBD**.
+- `admin`: Can upload documents, view letters/minutes, view invoices/contracts, ask about policies, and confirm regular drafts (reply, task, reminder, routing). View logs and costs.
+- `finance_manager`: Can view invoices/contracts, ask about policies, and approve payments above IDR 10,000,000.
+- `employee`: Can only ask about policies and SOPs.
+
+## Permission Matrix
+
+| Permission | admin | finance_manager | employee |
+|---|---|---|---|
+| Ask about policies and SOPs | yes | yes | yes |
+| Upload documents | yes | no | no |
+| View letters and meeting minutes | yes | no | no |
+| View invoices and contracts | yes | yes | no |
+| Confirm regular drafts (reply, task, reminder, routing) | yes | no | no |
+| Approve payments above IDR 10,000,000 | no | yes | no |
+| View logs and costs | yes | no | no |
 
 ## Unknowns / TBD
 - Employee document visibility scope.

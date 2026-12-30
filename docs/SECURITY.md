@@ -8,10 +8,23 @@
 5. **Synthetic data only.** Never use real company documents.
 
 ## Authentication & Access Control
-- **Decision:** Simple login with 3 roles: `admin`, `finance_manager`, `employee`.
-- Backend verifies role and department on every endpoint (`FORBIDDEN` / `403`); only `finance_manager` may approve payments above IDR 10,000,000.
+- **Seeded demo accounts:** Hashed passwords and JWT. No registration.
+- **Roles:** `admin`, `finance_manager`, `employee`.
+- **Backend Enforcement:** Role-based access control (RBAC) is enforced at the FastAPI level for every endpoint. Only `finance_manager` may approve payments above IDR 10,000,000. `admin` handles document uploads, viewing letters/minutes, and confirming regular drafts.
+
+### Permission Matrix
+
+| Permission | admin | finance_manager | employee |
+|---|---|---|---|
+| Ask about policies and SOPs | yes | yes | yes |
+| Upload documents | yes | no | no |
+| View letters and meeting minutes | yes | no | no |
+| View invoices and contracts | yes | yes | no |
+| Confirm regular drafts (reply, task, reminder, routing) | yes | no | no |
+| Approve payments above IDR 10,000,000 | no | yes | no |
+| View logs and costs | yes | no | no |
+
 - Confirmations (`POST /confirm/{draft_id}`) verify user permission in backend and write `approved_by` + `approved_at`.
-- Login/session mechanism and employee visibility scope — **TBD**.
 
 ## Secret Management
 - API keys (`GOOGLE_API_KEY`) and DB credentials (`DATABASE_URL`) live in `.env` (gitignored, never committed).

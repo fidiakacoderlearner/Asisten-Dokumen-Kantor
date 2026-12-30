@@ -6,11 +6,11 @@
 
 ## Core Tables
 
-**users** (Proposal; roles per `docs/DECISIONS.md`)
+**users**
 - `id` uuid PK
 - `username` text unique
+- `password_hash` text
 - `role` text (`admin | finance_manager | employee`)
-- `department` text (`finance | hr | legal | general`) — nullable
 - `created_at` timestamptz
 
 **documents** (Proposal)
@@ -21,7 +21,6 @@
 - `language` text (`id | en`)
 - `status` text (`queued | processing | parsed | error`)
 - `uploaded_by` uuid FK -> `users(id)`
-- `department` text (`finance | hr | legal | general`) — nullable, for access control
 - `uploaded_at` timestamptz
 - `file_path` text
 - `metadata` jsonb — TBD
@@ -61,7 +60,6 @@
 - `thread_id` uuid FK -> `threads(id)`
 - `document_id` uuid FK -> `documents(id)` — nullable
 - `draft_type` text (`email | reminder | task | routing`)
-- `department` text (`finance | hr | legal | general`) — nullable
 - `recipient` text — nullable
 - `preview` text
 - `content` text
@@ -96,13 +94,11 @@
 ## Access Control
 - Enforced strictly in FastAPI backend queries (never by LLM agents).
 - 3 roles per `docs/DECISIONS.md`:
-  - `admin`: full access to all departments and documents.
-  - `finance_manager`: finance access; sole approver for payments above IDR 10,000,000.
-  - `employee`: access scoped to own department — **TBD** exact visibility rule.
-- Row-level / department filtering — **Proposal / TBD**.
+  - `admin`: full access except for approving payments above IDR 10,000,000.
+  - `finance_manager`: access to policies, invoices, and contracts; sole approver for payments above IDR 10,000,000.
+  - `employee`: access limited to policies and SOPs.
 
 ## Open Questions (TBD)
 - Exact Gemini Embedding model ID.
 - Similarity threshold and OCR fallback threshold (decide after testing).
-- Employee document visibility scope.
-- Login/session implementation details.
+- Multi-file batch request/response schema.

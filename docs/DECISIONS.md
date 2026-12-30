@@ -29,7 +29,7 @@
 ## Approved Product & Operational Decisions (from "Proposal / TBD")
 | Topic | Decision |
 |---|---|
-| Authentication & Roles | Simple login with 3 roles: `admin`, `finance_manager`, `employee` (TBD: implementation mechanism, e.g. session cookie). |
+| Authentication & Roles | Seeded demo accounts, hashed passwords, and JWT. No registration. 3 roles: `admin`, `finance_manager`, `employee`. |
 | Invoice vs Contract Difference | Zero tolerance — any non-zero difference is flagged (`exceeds_contract = true` when `invoice_total != contract_limit`). |
 | Approval Threshold | Payments above **IDR 10,000,000** require `finance_manager` approval. No extra tiers (no director tier). |
 | Letter Routing | 4 destination departments: `finance`, `hr`, `legal`, `general`. |

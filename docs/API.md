@@ -8,21 +8,21 @@
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `POST` | `/auth/login` | Simple login; returns session/token. Roles: `admin`, `finance_manager`, `employee` (Decision). |
-| `POST` | `/upload` | Upload a document (`multipart/form-data`). Returns `document_id` and `status`. |
-| `GET` | `/documents/{document_id}` | Get document metadata, extraction `status`, and `extracted_fields`. |
-| `POST` | `/chat` | Send a message. Returns Indonesian `answer`, `sources`, and pending `drafts`. |
-| `POST` | `/confirm/{draft_id}` | Human approval or rejection of a draft. Never auto-executed by agents. |
-| `GET` | `/logs` | Get `agent_logs` for a `thread_id` (step, latency, tokens, cost). |
+| `POST` | `/auth/login` | Login with username/password. Returns JWT. Roles: `admin`, `finance_manager`, `employee`. |
+| `POST` | `/upload` | Upload a document (`multipart/form-data`). Only `admin`. |
+| `GET` | `/documents/{document_id}` | Get document metadata. Subject to role access. |
+| `POST` | `/chat` | Send a message. Returns answer and sources from allowed documents. |
+| `POST` | `/confirm/{draft_id}` | Approve or reject a draft. `admin` for regular drafts, `finance_manager` for payments > 10M. |
+| `GET` | `/logs` | Get `agent_logs`. Only `admin`. |
 
 ## Request / Response Shapes
 
-**POST /auth/login** (Proposal)
+**POST /auth/login**
 ```json
 Request:  { "username": "string", "password": "string" }
-Response: { "user_id": "uuid", "role": "admin | finance_manager | employee" }
+Response: { "access_token": "jwt_string", "token_type": "bearer", "role": "admin | finance_manager | employee" }
 ```
-Session/token mechanism — **TBD**.
+Seeded demo accounts only. No registration.
 
 **POST /upload**
 - Request (`multipart/form-data`): `file`, `category` (`letter | invoice | contract | policy | minutes`), `language` (`id | en`)

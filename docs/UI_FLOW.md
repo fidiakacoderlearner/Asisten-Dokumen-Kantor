@@ -4,8 +4,17 @@
 Non-technical office staff (administrative team). Language: Indonesian, plain wording, no technical jargon. Roles: `admin`, `finance_manager`, `employee` (Decision in `docs/DECISIONS.md`).
 
 ## Login (Decision)
-- Simple login screen before the three main views. Plain Indonesian prompt for username and password.
-- Role determines visible documents and approval capability (`finance_manager` for payments above IDR 10,000,000).
+- Simple login screen with plain Indonesian prompt for username and password.
+- No registration view; use seeded demo accounts.
+- Role determines viewable documents and accessible actions per the permission matrix.
+
+## Permission-Based UI
+- **Upload View:** Only visible to `admin`.
+- **Chat View:** All roles can chat, but search results are filtered by role (e.g., `employee` only sees Policy results).
+- **Confirmation View/Modal:**
+  - `admin` sees and confirms regular drafts (reply, task, reminder, routing).
+  - `finance_manager` sees and approves payment drafts above IDR 10,000,000.
+- **Logs:** Only visible to `admin`.
 
 ## Three Main Views (per user requirement)
 1. **Halaman Unggah (Upload View)**

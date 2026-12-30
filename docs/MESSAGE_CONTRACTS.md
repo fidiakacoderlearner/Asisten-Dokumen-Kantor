@@ -136,7 +136,7 @@ Standard JSON format for inter-agent communication, aligned with `docs/DATABASE.
 ### 6. Backend Deterministic Math + Coordinator delegates to Action
 **Channel:** Backend Python math check -> Coordinator -> Action
 
-> Backend computes `difference = 18500000 - 17000000 = 1500000` and `approval_required = 18500000 > 10000000` in code before delegating to Action.
+> Backend computes `difference = 18500000 - 17000000 = 1500000`, `exceeds_contract = true` (zero tolerance, Decision), and `approval_required = 18500000 > 10000000` in code before delegating to Action. No extra approval tiers (Decision).
 
 ```json
 {
@@ -153,7 +153,7 @@ Standard JSON format for inter-agent communication, aligned with `docs/DATABASE.
       "approval_required": true
     },
     "draft_type": "email",
-    "department": "keuangan",
+    "department": "finance",
     "recipient": "vendor@contoh.com"
   },
   "metadata": { "step": 5, "prompt_tokens": 0, "completion_tokens": 0, "latency_ms": 0, "cost_usd": 0.0 }
@@ -171,7 +171,7 @@ Standard JSON format for inter-agent communication, aligned with `docs/DATABASE.
   "payload": {
     "draft_id": "draft-uuid-777",
     "draft_type": "email",
-    "department": "keuangan",
+    "department": "finance",
     "recipient": "vendor@contoh.com",
     "preview": "Email ke vendor tentang selisih pembayaran Rp 1.500.000",
     "content": "Kepada PT Vendor Contoh, terdapat selisih Rp 1.500.000 antara nilai invoice (Rp 18.500.000) dan batas kontrak (Rp 17.000.000). Mohon klarifikasi.",
@@ -254,7 +254,7 @@ Standard JSON format for inter-agent communication, aligned with `docs/DATABASE.
       {
         "draft_id": "draft-uuid-777",
         "draft_type": "email",
-        "department": "keuangan",
+        "department": "finance",
         "preview": "Email ke vendor tentang selisih pembayaran Rp 1.500.000",
         "content": "Kepada PT Vendor Contoh, terdapat selisih Rp 1.500.000 antara nilai invoice (Rp 18.500.000) dan batas kontrak (Rp 17.000.000). Mohon klarifikasi.",
         "status": "pending",
@@ -270,16 +270,15 @@ Standard JSON format for inter-agent communication, aligned with `docs/DATABASE.
 }
 ```
 
-## Error Message Schema (Proposal)
-
+## Error Message Schema (Proposal enum; `docs/API.md`)
 ```json
 {
   "agent": "coordinator | reader | search | action | checker",
   "task_id": "uuid",
   "status": "error",
   "payload": {
+    "error_code": "VALIDATION_ERROR | UNAUTHORIZED | FORBIDDEN | NOT_FOUND | RATE_LIMITED | AGENT_STEP_LIMIT | PROVIDER_ERROR | INTERNAL_ERROR",
     "error": "string",
-    "error_code": "TBD",
     "retryable": true
   },
   "metadata": {
@@ -293,6 +292,6 @@ Standard JSON format for inter-agent communication, aligned with `docs/DATABASE.
 ```
 
 ## Open Questions (TBD)
-- Exact Gemini Embedding vector dimension.
-- Standard `error_code` enum per agent.
+- Exact Gemini Embedding model ID.
+- Similarity and OCR fallback thresholds (decide after testing).
 - Multi-file batch request/response schema.

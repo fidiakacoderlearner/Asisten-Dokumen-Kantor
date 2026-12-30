@@ -2,12 +2,13 @@
 
 **Base path:** `/api/v1`
 
-> **Note:** Endpoint paths and JSON shapes below are a **Proposal** supporting `docs/PRD.md` workflows and `docs/UI_FLOW.md`. Unsettled details are marked **TBD**.
+> **Note:** Endpoint paths and JSON shapes are a **Proposal** supporting `docs/PRD.md` and `docs/UI_FLOW.md`. Decisions from `docs/DECISIONS.md` are marked as such; unsettled details are **TBD**.
 
 ## Endpoints (Proposal)
 
 | Method | Endpoint | Description |
 |---|---|---|
+| `POST` | `/auth/login` | Simple login; returns session/token. Roles: `admin`, `finance_manager`, `employee` (Decision). |
 | `POST` | `/upload` | Upload a document (`multipart/form-data`). Returns `document_id` and `status`. |
 | `GET` | `/documents/{document_id}` | Get document metadata, extraction `status`, and `extracted_fields`. |
 | `POST` | `/chat` | Send a message. Returns Indonesian `answer`, `sources`, and pending `drafts`. |
@@ -15,6 +16,13 @@
 | `GET` | `/logs` | Get `agent_logs` for a `thread_id` (step, latency, tokens, cost). |
 
 ## Request / Response Shapes
+
+**POST /auth/login** (Proposal)
+```json
+Request:  { "username": "string", "password": "string" }
+Response: { "user_id": "uuid", "role": "admin | finance_manager | employee" }
+```
+Session/token mechanism — **TBD**.
 
 **POST /upload**
 - Request (`multipart/form-data`): `file`, `category` (`letter | invoice | contract | policy | minutes`), `language` (`id | en`)
@@ -24,7 +32,6 @@
 ```
 
 **GET /documents/{document_id}**
-- Response:
 ```json
 {
   "document_id": "uuid",
@@ -57,7 +64,7 @@
     {
       "draft_id": "uuid",
       "draft_type": "email | reminder | task | routing",
-      "department": "string?",
+      "department": "finance | hr | legal | general",
       "preview": "string",
       "content": "string",
       "status": "pending",
@@ -76,28 +83,33 @@
 ```json
 { "draft_id": "uuid", "status": "approved | rejected" }
 ```
-- Note: Backend executes any approved side effect (e.g., recording confirmation or triggering external delivery) only after this endpoint receives `"approve"`. Agents never call this endpoint.
+- Note: Backend verifies role permission (e.g., `finance_manager` required to approve payments above IDR 10,000,000, per Decision), then executes any approved side effect only after `"approve"`. Agents never call this endpoint.
 
 ## Access Control & Math Enforcement
-- Backend enforces user/department permissions on every endpoint (`403` on unauthorized access).
+- Backend enforces role + department permissions on every endpoint (`FORBIDDEN` / `403`).
 - All totals, differences, and date calculations are executed in backend Python code before constructing responses or passing `code_calculations` to agents.
+- Zero tolerance: any non-zero invoice–contract difference is flagged (`exceeds_contract = true`) in code.
 
-## Errors (Proposal)
-| Code | Meaning |
-|---|---|
-| 400 | Validation error (bad file, missing fields). |
-| 401 | Unauthenticated — **TBD** auth scheme. |
-| 403 | Forbidden — backend access check failed. |
-| 404 | Document, thread, or draft not found. |
-| 429 | Rate limited — retry after `Retry-After`. |
-| 500 | Internal server error. |
+## Errors (Proposal enum; HTTP codes)
+| HTTP | `error_code` | Meaning |
+|---|---|---|
+| 400 | `VALIDATION_ERROR` | Bad file, missing or invalid fields. |
+| 401 | `UNAUTHORIZED` | Not logged in / invalid session — mechanism **TBD**. |
+| 403 | `FORBIDDEN` | Backend role/department access check failed. |
+| 404 | `NOT_FOUND` | Document, thread, or draft not found. |
+| 429 | `RATE_LIMITED` | Rate limited — retry after `Retry-After` (max 3 retries, Decision). |
+| 422 | `AGENT_STEP_LIMIT` | Max 10 agent steps reached (Decision). |
+| 502 | `PROVIDER_ERROR` | Upstream Gemini API failure after retries. |
+| 500 | `INTERNAL_ERROR` | Unhandled internal error. |
 
 Error body:
 ```json
-{ "error": "string", "retryable": true, "message_id": "uuid" }
+{ "error_code": "VALIDATION_ERROR", "error": "string", "retryable": false, "message_id": "uuid" }
 ```
+Retryable: `RATE_LIMITED` (`429`) and transient `PROVIDER_ERROR` (`502`) network errors. Non-retryable: `400`, `401`, `403`, `404`, `422`, `500`.
 
 ## Open Questions (TBD)
-- Auth provider (session cookie vs API key vs OAuth).
+- Login/session mechanism and password storage.
 - Rate limit per user/IP.
 - Maximum upload file size and allowed MIME types.
+- Multi-file batch schema.

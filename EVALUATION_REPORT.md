@@ -1,3 +1,0 @@
-# EVALUATION_REPORT
-
-Placeholder.

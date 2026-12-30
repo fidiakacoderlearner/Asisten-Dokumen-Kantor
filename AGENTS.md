@@ -1,5 +1,8 @@
 # Coding Agent Instructions
 
+## Communication & Language
+- Always reply to the user in Bahasa Indonesia. Keep code, comments, commits, and docs in English.
+
 ## Tech Stack
 - **Backend**: Python 3.10+, FastAPI.
 - **Frontend**: TypeScript, React, Vite, Tailwind CSS, shadcn/ui.

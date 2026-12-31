@@ -44,5 +44,10 @@
 ## Open Questions (TBD)
 - Exact Gemini Embedding model ID and similarity/OCR thresholds (decide after testing).
 - PDF text library (`pypdf` vs `pdfplumber`).
-- Session/login mechanism details.
+- Session/login mechanism details (JWT chosen; token TTL/refresh not specified).
 - Multi-file batch request/response schema.
+
+## Foundation Implementation Notes (chore/foundation)
+- **Auth libraries (approved):** `pwdlib[argon2]` for password hashing (Argon2), `PyJWT` for JWT encode/decode. No other auth framework added.
+- **Foundation test mode:** end-to-end test uses stubs only; no live database, no live Gemini calls.
+

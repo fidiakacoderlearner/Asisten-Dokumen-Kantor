@@ -60,6 +60,7 @@
 - `thread_id` uuid FK -> `threads(id)`
 - `document_id` uuid FK -> `documents(id)` — nullable
 - `draft_type` text (`email | reminder | task | routing`)
+- `department` text (`finance | hr | legal | general`) — nullable
 - `recipient` text — nullable
 - `preview` text
 - `content` text

@@ -16,6 +16,12 @@
 4. **Limits**: Log latency, tokens, and cost. Max agent steps.
 5. **Rate-limiting**: Implement retries with backoff for Gemini Free Tier.
 
+## Working Discipline
+- Never claim success without real command output.
+- Do not edit `data/` or `docs/TEST_CASES.md` without asking.
+- No placeholder presented as finished.
+- Never commit secrets.
+
 ## 20-Day Constraint
 - Strictly follow `docs/TASKS.md`.
 - Prioritize Letters, Invoices, Contracts, Policies.

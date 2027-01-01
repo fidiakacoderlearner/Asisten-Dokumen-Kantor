@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 import pytest
+from decimal import Decimal
 from uuid import uuid4
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
@@ -186,14 +187,47 @@ def test_authorize_confirm_draft_rules():
         authorize_confirm_draft("admin", doc_id, "invoice", fields_usd)
 
 def test_parse_idr_total():
-    assert parse_idr_total("Rp150.000,00") == 150000
-    assert parse_idr_total("Rp15.000.000") == 15000000
-    assert parse_idr_total("15000000.00") == 15000000
-    assert parse_idr_total("Rp 18.500.000") == 18500000
+    # Exact Decimal tests
+    assert parse_idr_total("18500000.0") == Decimal("18500000")
+    assert parse_idr_total("18500000.00") == Decimal("18500000")
+    assert parse_idr_total("10000000.50") == Decimal("10000000.50")
+    assert parse_idr_total("1500.5") == Decimal("1500.5")
+    assert parse_idr_total("150.000") == Decimal("150000")
+    assert parse_idr_total("Rp150.000,00") == Decimal("150000")
+    assert parse_idr_total("15,000,000") == Decimal("15000000")
+    
+    # Threshold tests
+    doc_id = str(uuid4())
+    # Exactly 10,000,000 -> admin
+    authorize_confirm_draft("admin", doc_id, "invoice", {"total": "10000000", "currency": "IDR"})
+    with pytest.raises(PermissionDenied):
+        authorize_confirm_draft("finance_manager", doc_id, "invoice", {"total": "10000000", "currency": "IDR"})
+    
+    # 10,000,000.50 -> finance_manager
+    authorize_confirm_draft("finance_manager", doc_id, "invoice", {"total": "10000000.50", "currency": "IDR"})
+    with pytest.raises(PermissionDenied):
+        authorize_confirm_draft("admin", doc_id, "invoice", {"total": "10000000.50", "currency": "IDR"})
+
     assert parse_idr_total("-1000") is None
     assert parse_idr_total("abc") is None
     assert parse_idr_total("") is None
     assert parse_idr_total(None) is None
+
+def test_login_generic_error():
+    # Unknown username
+    resp_unknown = client.post("/api/v1/auth/login", json={"username": "ghost", "password": "any"})
+    assert resp_unknown.status_code == 401
+    assert resp_unknown.json()["error"] == "Username atau password salah."
+    
+    # Wrong password
+    resp_wrong = client.post("/api/v1/auth/login", json={"username": "admin", "password": "wrong"})
+    assert resp_wrong.status_code == 401
+    assert resp_wrong.json()["error"] == "Username atau password salah."
+
+def test_chat_unauthorized():
+    resp = client.post("/api/v1/chat", json={"message": "hi"})
+    assert resp.status_code == 401
+    assert resp.json()["error_code"] == "UNAUTHORIZED"
 
 
 

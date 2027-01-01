@@ -31,10 +31,14 @@ async def login(request: LoginRequest, db=Depends(get_db)):
     user = db.scalar(
         select(User).where(User.username == request.username)
     )
+    # Use the same error for both wrong username and wrong password
+    generic_error = unauthorized_error("Username atau password salah.")
+
     if user is None:
-        raise unauthorized_error(f"Username '{request.username}' tidak ditemukan.")
+        raise generic_error
+
     if not verify_password(request.password, user.password_hash):
-        raise unauthorized_error("Username atau password salah.")
+        raise generic_error
 
     token = create_access_token(user)
     return LoginResponse(

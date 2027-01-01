@@ -1,14 +1,11 @@
 """Permission logic (docs/SECURITY.md + docs/DATABASE.md).
-
 All functions are pure and can be tested at the permission-function level.
 No upload or chat endpoints are built yet."""
 from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
-
 from sqlalchemy import select
 from uuid import UUID
-
 
 # Constants from docs/DECISIONS.md & docs/SECURITY.md
 PAYMENT_APPROVAL_THRESHOLD_IDR = Decimal("10000000")  # IDR 10,000,000
@@ -62,61 +59,84 @@ def can_view_logs(role: str) -> bool:
     return role == "admin"
 
 
-def parse_idr_total(raw: str | None) -> int | None:
+def parse_idr_total(raw: str | None) -> Decimal | None:
     """Deterministic parsing of an IDR total string.
-    Example: "Rp150.000,00" -> 150000, "15000000.00" -> 15000000.
-    Ambiguous, negative, or unreadable values return None.
+    Examples:
+        "Rp150.000,00" -> 150000
+        "Rp15.000.000" -> 15000000
+        "15000000.00" -> 15000000
+        "18500000.0" -> 18500000
+        "10000000.50" -> 10000000.50
+        "1500.5" -> 1500.5
+        "150.000" -> 150000
+        "Rp150.000,00" -> 150000
+        "15,000,000" -> 15000000
+    Ambiguous, negative or malformed values return None.
     """
     if raw is None:
         return None
     s = raw.strip().upper().replace("RP", "").replace("IDR", "").replace(" ", "")
     if not s:
         return None
-
-    # Handle negative values
     if s.startswith("-"):
         return None
 
-    # Handle both dot as thousands (ID) and dot as decimal (EN)
-    # 15.000.000 or 150,000,000 or 15000000.00 or 150000,00
-    if "," in s and "." in s:
-        # Combined case: detect which is which
-        dot_idx = s.rfind(".")
-        comma_idx = s.rfind(",")
-        if dot_idx > comma_idx: # Dot is decimal (EN)
-            s = s.replace(",", "")
-            s = s.split(".")[0]
-        else: # Comma is decimal (ID)
-            s = s.replace(".", "")
-            s = s.split(",")[0]
-    elif "," in s:
-        # Only comma: if it's towards the end and has 2 digits, treat as decimal
-        if s.rfind(",") == len(s) - 3:
-            s = s.split(",")[0]
+    comma_idx = s.rfind(",")
+    dot_idx = s.rfind(".")
+
+    if comma_idx != -1 and dot_idx != -1:
+        # Both separators present: the last one is the decimal separator.
+        if comma_idx > dot_idx:
+            # Comma is decimal separator, dot is thousands (e.g. "150.000,00").
+            s = s.replace(".", "").replace(",", ".")
         else:
+            # Dot is decimal separator, comma is thousands (e.g. "15,000,000.50").
             s = s.replace(",", "")
-    elif "." in s:
-        # Only dot: if it's towards the end and has 2 digits, treat as decimal
-        # BUT for IDR, "." is usually thousands. 150.000 -> 150000
-        # If there are multiple dots, it's definitely thousands.
+    elif comma_idx != -1:
+        # Only commas.
+        if s.count(",") > 1:
+            # Multiple commas -> thousands separators.
+            s = s.replace(",", "")
+        else:
+            parts = s.split(",")
+            if len(parts[1]) == 3 and len(parts[0]) <= 3:
+                # Likely thousands grouping like "150,000".
+                s = s.replace(",", "")
+            elif len(parts[1]) <= 2:
+                # Decimal comma like "150,50".
+                s = s.replace(",", ".")
+            else:
+                # Ambiguous.
+                return None
+    elif dot_idx != -1:
+        # Only dots.
         if s.count(".") > 1:
+            # Multiple dots -> thousands separators.
             s = s.replace(".", "")
-        elif s.rfind(".") == len(s) - 3:
-            # Single dot at the end: ambiguous but for IDR it's usually cents or thousands
-            # We treat it as decimal if it looks like cents (e.g. 1500.00)
-            # but if it's 150.000 it's thousands.
-            parts = s.split(".")
-            if len(parts[1]) == 3: # 150.000
-                s = s.replace(".", "")
-            else: # 1500.00
-                s = parts[0]
         else:
-            s = s.replace(".", "")
+            parts = s.split(".")
+            if len(parts[1]) == 3 and len(parts[0]) <= 3:
+                # Thousands grouping like "150.000".
+                s = s.replace(".", "")
+            elif len(parts[1]) <= 2:
+                # Decimal dot like "1500.50" / "18500000.0".
+                pass
+            else:
+                # Ambiguous (e.g. "150.0000").
+                return None
+    else:
+        # No separators.
+        pass
 
     if not s.isdigit():
-        return None
-
-    return int(s)
+        try:
+            value = Decimal(s)
+        except Exception:
+            return None
+        else:
+            return value
+    else:
+        return Decimal(s)
 
 
 def authorize_confirm_draft(
@@ -135,7 +155,7 @@ def authorize_confirm_draft(
         * currency must be exactly 'IDR';
         * total > 10,000,000 → only finance_manager may confirm (approve/reject).
         * total ≤ 10,000,000 → only admin may confirm.
-    Raises ApiError (HTTPException) with status_code 400/403 depending on failure.
+    Raises PermissionDenied / ValueError appropriately.
     """
     if document_id is None or document_category != "invoice":
         if can_confirm_regular_draft(role):
@@ -167,4 +187,3 @@ def authorize_confirm_draft(
             raise PermissionDenied(
                 f"Untuk invoice dengan total Rp {total_value:,} ≤ 10,000,000 hanya admin boleh confirm."
             )
-

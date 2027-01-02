@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 import os
+import re
 import time
 import uuid
-from typing import Any
+from typing import Any, Callable, Union
 from uuid import UUID
 
 from google import genai
@@ -16,9 +18,12 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.models.document import Document, DocumentChunk
-from app.permissions import ROLE_DOCUMENT_CATEGORIES
-from app.schemas.contracts import SearchResult
+from app.models.document import Document, DocumentChunk, ExtractedField
+from app.permissions import ROLE_DOCUMENT_CATEGORIES, can_view_documents, parse_idr_total
+from app.schemas.contracts import SearchResult, SearchOutputPayload
+from app.schemas.envelope import Envelope, ErrorEnvelope, ErrorPayload, Metadata
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -232,6 +237,7 @@ def index_document(db: Any, document_id: uuid.UUID, pages: list[dict[str, Any]])
 
     return len(chunk_records)
 
+
 def search_chunks(
     db: Session,
     role: str,
@@ -295,3 +301,211 @@ def search_chunks(
         )
         for row in results
     ]
+
+
+# ---------------------------------------------------------------------------
+# Contract adapter factory
+# Reads from ExtractedField table, not doc_metadata
+# ---------------------------------------------------------------------------
+
+def _get_extracted_field(db: Session, document_id: UUID, field_name: str) -> str | None:
+    """Fetch a field value from the ExtractedField table."""
+    field = (
+        db.query(ExtractedField)
+        .filter(
+            ExtractedField.document_id == document_id,
+            ExtractedField.field_name == field_name
+        )
+        .first()
+    )
+    return field.value if field else None
+
+
+def _contains_amount(text: str, amount_int: int) -> bool:
+    """Return True if *text* states *amount_int* as a whole number."""
+    for variant in (f"{amount_int:,}".replace(",", "."), f"{amount_int:,}"):
+        pattern = rf"(?<!\d)(?<!\d[.,]){re.escape(variant)}(?:[.,]00)?(?![.,]?\d)"
+        if re.search(pattern, text):
+            return True
+    return False
+
+
+def create_contract_adapter(
+    db: Session,
+    role: str,
+) -> Callable[[str, str], Union[Envelope[SearchOutputPayload], ErrorEnvelope]]:
+    """Create a contract search adapter bound to db and role.
+
+    Reads contract_number and contract_limit from ExtractedField table.
+    Returns search_fn(query, doc_id) for finding contract limits.
+    """
+
+    def _make_error(code: str, msg: str) -> ErrorEnvelope:
+        return ErrorEnvelope(
+            agent="search",
+            task_id=uuid.uuid4(),
+            status="error",
+            payload=ErrorPayload(
+                error_code=code,
+                error=msg,
+                retryable=code in ("RATE_LIMITED", "PROVIDER_ERROR"),
+            ),
+            metadata=Metadata(step=1),
+        )
+
+    def _make_success(results: list[SearchResult]) -> Envelope[SearchOutputPayload]:
+        return Envelope(
+            agent="search",
+            task_id=uuid.uuid4(),
+            status="success",
+            payload=SearchOutputPayload(results=results),
+            metadata=Metadata(step=1),
+        )
+
+    def _get_policy_chunks() -> list[SearchResult]:
+        policy_docs = (
+            db.query(Document)
+            .filter(Document.category == "policy", Document.status == "parsed")
+            .all()
+        )
+        policy_ids = [d.id for d in policy_docs]
+
+        if not policy_ids:
+            logger.warning("No policy document IDs found")
+            return []
+
+        try:
+            policy_results = search_chunks(
+                db, role, "approval threshold 10.000.000", document_ids=policy_ids
+            )
+        except errors.APIError:
+            raise
+        except Exception as exc:
+            logger.warning("Policy chunk search failed: %s", type(exc).__name__)
+            raise
+
+        filtered: list[SearchResult] = []
+        for r in policy_results:
+            if _contains_amount(r.snippet, 10_000_000):
+                filtered.append(
+                    SearchResult(
+                        document_id=r.document_id,
+                        file=r.file,
+                        page=r.page,
+                        snippet=r.snippet,
+                        extracted_limit_idr=None,
+                        approval_threshold_idr=None,
+                    )
+                )
+
+        if not filtered:
+            logger.warning("No policy chunks stating 10.000.000 found")
+
+        return filtered
+
+    def search_fn(query: str, doc_id: str) -> Union[Envelope[SearchOutputPayload], ErrorEnvelope]:
+        try:
+            doc_uuid = uuid.UUID(doc_id)
+        except (ValueError, AttributeError, TypeError):
+            return _make_error("VALIDATION_ERROR", f"Invalid document_id UUID: {doc_id}")
+
+        doc = db.query(Document).filter(Document.id == doc_uuid).first()
+        if doc is None:
+            return _make_error("NOT_FOUND", f"Document not found: {doc_id}")
+
+        if doc.category != "invoice":
+            return _make_error(
+                "VALIDATION_ERROR",
+                f"Document {doc_id} is not an invoice (category={doc.category})",
+            )
+        if doc.status != "parsed":
+            return _make_error(
+                "VALIDATION_ERROR",
+                f"Document {doc_id} is not parsed (status={doc.status})",
+            )
+
+        if not can_view_documents(role, "invoice"):
+            return _make_error("FORBIDDEN", f"Role {role} cannot view invoice documents")
+
+        # Read contract_number from ExtractedField table
+        contract_number = _get_extracted_field(db, doc_uuid, "contract_number")
+
+        if not contract_number:
+            try:
+                policy = _get_policy_chunks()
+            except errors.APIError as exc:
+                code = "RATE_LIMITED" if exc.code == 429 else "PROVIDER_ERROR"
+                return _make_error(code, f"Embedding failed: {exc.code}")
+            except Exception as exc:
+                return _make_error("PROVIDER_ERROR", f"Policy search failed: {type(exc).__name__}")
+            return _make_success(policy)
+
+        # Find contracts with matching contract_number (from ExtractedField)
+        matching_contracts: list[Document] = []
+        for contract in db.query(Document).filter(
+            Document.category == "contract",
+            Document.status == "parsed",
+        ):
+            field_value = _get_extracted_field(db, contract.id, "contract_number")
+            if field_value == contract_number:
+                matching_contracts.append(contract)
+
+        results: list[SearchResult] = []
+
+        for contract in matching_contracts:
+            # Read contract_limit from ExtractedField table
+            limit_raw = _get_extracted_field(db, contract.id, "contract_limit")
+            if not limit_raw:
+                continue
+
+            limit = parse_idr_total(str(limit_raw))
+            if limit is None:
+                logger.warning("Invalid contract limit for document %s", contract.id)
+                continue
+
+            try:
+                limit_int = int(limit)
+                if limit_int != limit or not (limit_int > 0):
+                    logger.warning("Invalid contract limit value for document %s", contract.id)
+                    continue
+            except (ValueError, TypeError, OverflowError):
+                logger.warning("Invalid contract limit format for document %s", contract.id)
+                continue
+
+            chunks = (
+                db.query(DocumentChunk)
+                .filter(DocumentChunk.document_id == contract.id)
+                .all()
+            )
+            attached = False
+            for chunk in chunks:
+                if _contains_amount(chunk.text, limit_int):
+                    results.append(
+                        SearchResult(
+                            document_id=str(contract.id),
+                            file=contract.filename,
+                            page=chunk.page or 0,
+                            snippet=chunk.source_snippet or chunk.text[:200],
+                            extracted_limit_idr=limit_int,
+                            approval_threshold_idr=None,
+                        )
+                    )
+                    attached = True
+
+            if not attached:
+                logger.warning(
+                    "Contract limit %s not found in any chunk for document %s",
+                    limit_int, contract.id,
+                )
+
+        try:
+            results.extend(_get_policy_chunks())
+        except errors.APIError as exc:
+            code = "RATE_LIMITED" if exc.code == 429 else "PROVIDER_ERROR"
+            return _make_error(code, f"Embedding failed: {exc.code}")
+        except Exception as exc:
+            return _make_error("PROVIDER_ERROR", f"Policy search failed: {type(exc).__name__}")
+
+        return _make_success(results)
+
+    return search_fn

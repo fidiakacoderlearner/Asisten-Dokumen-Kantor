@@ -17,7 +17,10 @@ from app.agents.search_utils import (
     embed_chunks,
     embed_query,
     extract_and_chunk,
+    index_document,
 )
+from app.models.document import Document, DocumentChunk
+
 from app.config import settings
 
 
@@ -190,6 +193,126 @@ def test_extract_and_chunk_page_is_one_based() -> None:
 
         pages = set(c["page"] for c in chunks)
         assert pages == {1, 2, 3}
+
+
+# ===========================================================================
+# index_document tests
+# ===========================================================================
+
+def test_index_document_success() -> None:
+    mock_db = MagicMock()
+    doc_id = MagicMock()
+    mock_doc = MagicMock(filename="test.pdf")
+    mock_db.query().filter().first.return_value = mock_doc
+    
+    pages = [{"page": 1, "text": "chunk1"}, {"page": 2, "text": "chunk2"}]
+    
+    with patch("app.agents.search_utils.embed_chunks", return_value=[[0.1]*768, [0.2]*768]) as mock_embed:
+        count = index_document(mock_db, doc_id, pages)
+    
+    assert count == 2
+    assert mock_embed.call_count == 1
+    # Verify chunks passed to embedding contain filename
+    passed_chunks = mock_embed.call_args[0][0]
+    assert passed_chunks[0]["filename"] == "test.pdf"
+    assert passed_chunks[0]["text"] == "chunk1"
+    
+    assert mock_db.execute.called
+    assert mock_db.add.call_count == 2
+    assert not mock_db.commit.called
+    assert not mock_db.rollback.called
+
+
+def test_index_document_commit_never_called() -> None:
+    """Function must not commit or rollback; caller does."""
+    mock_db = MagicMock()
+    mock_db.query().filter().first.return_value = MagicMock(filename="t.pdf")
+
+    with patch("app.agents.search_utils.embed_chunks", return_value=[[0.1]*768]):
+        index_document(mock_db, MagicMock(), [{"page": 1, "text": "hi"}])
+
+    mock_db.commit.assert_not_called()
+    mock_db.rollback.assert_not_called()
+
+
+def test_index_document_empty_page_filtered() -> None:
+    """Empty/whitespace-only pages are skipped, including None."""
+    mock_db = MagicMock()
+    mock_db.query().filter().first.return_value = MagicMock(filename="t.pdf")
+    pages = [
+        {"page": 1, "text": "   "},
+        {"page": 2, "text": ""},
+        {"page": None, "text": None},
+        {"page": 3, "text": "valid"},
+    ]
+
+    with patch("app.agents.search_utils.embed_chunks", return_value=[[0.1]*768]) as mock_embed:
+        count = index_document(mock_db, MagicMock(), pages)
+
+    assert count == 1
+    passed_chunks = mock_embed.call_args[0][0]
+    assert len(passed_chunks) == 1
+    assert passed_chunks[0]["page"] == 3
+    assert mock_db.add.call_count == 1
+
+
+def test_index_document_delete_filtered_by_document_id() -> None:
+    """Delete must filter by document_id, not delete all chunks."""
+    import uuid
+    mock_db = MagicMock()
+    mock_db.query().filter().first.return_value = MagicMock(filename="t.pdf")
+    doc_id = uuid.uuid4()
+
+    with patch("app.agents.search_utils.embed_chunks", return_value=[[0.1]*768]):
+        index_document(mock_db, doc_id, [{"page": 1, "text": "hi"}])
+
+    exec_call = mock_db.execute.call_args
+    stmt = exec_call[0][0]
+    # Rendered delete must target document_chunks and filter by document_id
+    assert "DELETE FROM document_chunks" in str(stmt)
+    assert "document_chunks.document_id" in str(stmt)
+    # Must not be a full delete (no WHERE or without document_id filter)
+    assert stmt.whereclause is not None
+    # The bound param must equal the passed document_id
+    params = stmt.compile().params
+    assert doc_id in params.values()
+
+
+def test_index_document_not_found() -> None:
+    mock_db = MagicMock()
+    mock_db.query().filter().first.return_value = None
+    with pytest.raises(ValueError, match="Document not found"):
+        index_document(mock_db, MagicMock(), [{"page": 1, "text": "hi"}])
+
+
+def test_index_document_embedding_failure() -> None:
+    mock_db = MagicMock()
+    mock_db.query().filter().first.return_value = MagicMock(filename="t.pdf")
+    
+    with patch("app.agents.search_utils.embed_chunks", side_effect=Exception("API Fail")):
+        with pytest.raises(Exception, match="API Fail"):
+            index_document(mock_db, MagicMock(), [{"page": 1, "text": "hi"}])
+    
+    # Verify no DB changes
+    assert not mock_db.execute.called
+    assert not mock_db.add.called
+
+
+def test_index_document_restart_index() -> None:
+    mock_db = MagicMock()
+    mock_db.query().filter().first.return_value = MagicMock(filename="t.pdf")
+    pages = [
+        {"page": 1, "text": "A"*1500}, # 2 chunks
+        {"page": 2, "text": "short"},   # 1 chunk
+    ]
+
+    with patch("app.agents.search_utils.embed_chunks", return_value=[[0.1]*768, [0.1]*768, [0.1]*768]):
+        index_document(mock_db, MagicMock(), pages)
+
+    # Check added chunks indices: page1 -> [0,1], page2 -> [0]
+    added_chunks = [call_args[0][0] for call_args in mock_db.add.call_args_list]
+    indices = [c.chunk_index for c in added_chunks]
+    assert indices == [0, 1, 0]
 
 
 # ===========================================================================

@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import os
 import time
+import uuid
 from typing import Any
 
 from google import genai
 from google.genai import errors, types
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
+from sqlalchemy import delete
 
 from app.config import settings
+from app.models.document import Document, DocumentChunk
 
 
 # ---------------------------------------------------------------------------
@@ -171,3 +174,56 @@ def embed_query(question: str) -> list[float]:
     prefix = f"task: search result | query: {question}"
     vec = _embed_with_retry(client, prefix)
     return vec
+
+
+def index_document(db: Any, document_id: uuid.UUID, pages: list[dict[str, Any]]) -> int:
+    """Index pages for a document.
+
+    Calculates embeddings, replaces old chunks with new ones.
+    Caller responsible for transaction commit/rollback.
+
+    Raises:
+        ValueError: if document not found or no pages have text.
+    """
+    doc = db.query(Document).filter(Document.id == document_id).first()
+    if not doc:
+        raise ValueError(f"Document not found: {document_id}")
+
+    valid_pages = [p for p in pages if (p.get("text") or "").strip()]
+    if not valid_pages:
+        raise ValueError("No pages with text provided.")
+
+    chunks_to_embed = []
+    chunk_records = []
+
+    for p in valid_pages:
+        page_num = p["page"]
+        text = p["text"]
+        chunks = _chunk_text(text, chunk_size=800, overlap=100)
+        for idx, chunk_text in enumerate(chunks):
+            record = {
+                "document_id": document_id,
+                "page": page_num,
+                "chunk_index": idx,
+                "text": chunk_text,
+                "source_snippet": chunk_text,
+                "filename": doc.filename,
+            }
+            chunks_to_embed.append(record)
+            chunk_records.append(record)
+
+    vectors = embed_chunks(chunks_to_embed)
+
+    db.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document_id))
+
+    for i, record in enumerate(chunk_records):
+        db.add(DocumentChunk(
+            document_id=record["document_id"],
+            page=record["page"],
+            chunk_index=record["chunk_index"],
+            text=record["text"],
+            source_snippet=record["source_snippet"],
+            embedding=vectors[i]
+        ))
+
+    return len(chunk_records)

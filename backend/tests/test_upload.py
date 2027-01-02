@@ -65,6 +65,10 @@ client = TestClient(app)
 def init_test_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     # Redirect uploads to a temporary folder so the real upload folder stays clean.
     monkeypatch.setattr(routers.documents, "UPLOAD_DIR", tmp_path / "uploads")
+    # TestClient runs BackgroundTasks; stub pipeline and inject test session factory
+    # so no test ever touches DATABASE_URL or real Gemini.
+    monkeypatch.setattr(routers.documents, "PIPELINE_SESSION_FACTORY", TestingSessionLocal)
+    monkeypatch.setattr(routers.documents, "PROCESS_DOCUMENT_PIPELINE", lambda *args, **kwargs: None)
 
     Base.metadata.drop_all(bind=engine)
     with engine.begin() as conn:

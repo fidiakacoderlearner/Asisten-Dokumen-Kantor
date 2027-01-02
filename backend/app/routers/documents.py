@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import uuid
 from pathlib import Path
+from typing import Callable
 
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.auth import get_current_user
 from app.db import get_db
@@ -20,6 +22,7 @@ from app.schemas.api import (
     ExtractedField as ExtractedFieldSchema,
     UploadResponse,
 )
+from app.services.pipeline import process_document_pipeline
 
 router = APIRouter()
 
@@ -76,15 +79,14 @@ async def _read_upload_limited(upload: UploadFile, max_bytes: int) -> bytes:
     return content
 
 
-def _processing_hook(document_id: uuid.UUID) -> None:
-    """Placeholder processing hook. Must not change status or index."""
-    # Intentionally no-op: real Reader/indexing pipeline is owned by later tasks.
-    return None
-
+# Injectable for tests so BackgroundTasks never touches DATABASE_URL.
+PIPELINE_SESSION_FACTORY: Callable[[], Session] | None = None
+PROCESS_DOCUMENT_PIPELINE: Callable[..., None] = process_document_pipeline
 
 @router.post("/api/v1/upload", response_model=UploadResponse, status_code=200)
 async def upload_document(
     request: Request,
+    background_tasks: BackgroundTasks,
     file: UploadFile | None = File(default=None),
     category: str | None = Form(default=None),
     language: str | None = Form(default=None),
@@ -156,10 +158,15 @@ async def upload_document(
             retryable=False,
         ) from exc
 
-    # Hook for future processing pipeline. Must not change status.
-    _processing_hook(document_id)
+    background_tasks.add_task(
+        PROCESS_DOCUMENT_PIPELINE,
+        document_id,
+        current_user.id,
+        PIPELINE_SESSION_FACTORY,
+    )
 
     return UploadResponse(document_id=document_id, status="queued")
+
 
 
 @router.get("/api/v1/documents/{document_id}", response_model=DocumentResponse)

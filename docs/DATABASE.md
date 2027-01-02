@@ -37,9 +37,9 @@
 **extracted_fields** (Proposal)
 - `id` uuid PK
 - `document_id` uuid FK -> `documents(id)`
-- `field_name` text (`vendor`, `invoice_number`, `date`, `total`, `currency`, `expiry_date`, `due_date`, `department`, `deadline`)
+- `field_name` text (Invoice: `vendor`, `invoice_number`, `date`, `due_date`, `subtotal`, `tax`, `total`, `currency`, `contract_number`; Contract: `contract_number`, `contract_limit`, `contract_value`, `expiry_date`; Letter: `letter_number`, `date`, `subject`, `sender`, `recipient`, `reference_number`, `person_name`, `leave_days`, `start_date`, `end_date`, `renewal_period`, `decision_deadline`, `event_date`, `new_delivery_date`; Policy: `title`, `effective_date`, `retention_period`, `approval_threshold`, `tolerance`)
 - `value` text
-- `confidence` float — TBD threshold
+- `confidence` float
 - `source_page` int — nullable
 
 **threads** (Proposal, chat sessions)

@@ -47,6 +47,10 @@
 - Session/login mechanism details (JWT chosen; token TTL/refresh not specified).
 - Multi-file batch request/response schema.
 
+## Limitations & Deferred Features
+- **Tesseract OCR Fallback**: Deferred in favor of Gemini Vision for scans/photos.
+- **Stuck "Processing" Documents**: Documents undergoing background processing that crash or timeout mid-pipeline remain in `"processing"` status unless explicitly handled by a cleanup job or retry mechanism.
+
 ## Foundation Implementation Notes (chore/foundation)
 - **Auth libraries (approved):** `pwdlib[argon2]` for password hashing (Argon2), `PyJWT` for JWT encode/decode. No other auth framework added.
 - **Foundation test mode:** end-to-end test uses stubs only; no live database, no live Gemini calls.

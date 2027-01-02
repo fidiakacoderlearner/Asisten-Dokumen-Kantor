@@ -3,9 +3,100 @@ All functions are pure and can be tested at the permission-function level.
 No upload or chat endpoints are built yet."""
 from __future__ import annotations
 
+import re
 from decimal import Decimal, InvalidOperation
 from sqlalchemy import select
 from uuid import UUID
+
+# Regex components used by parse_idr_total
+_IDR_PREFIX = r"(?:rp\.?|idr)\s*"
+_DOT_GROUPED = r"\d{1,3}(?:\.\d{3})+"
+_COMMA_GROUPED = r"\d{1,3}(?:,\d{3})+"
+
+# Full-match allowlist for IDR money totals.
+# Each entry is a compiled pattern. group indices:
+#   whole = group 1, fraction = group 2 (may be None).
+# Pattern 0: prefix + dot-grouped thousands + optional comma fraction or "-,"
+# Pattern 1: prefix + comma-grouped thousands
+# Pattern 2: prefix + plain digits + optional dot decimal (1-2 fraction digits)
+# Pattern 3: prefix + plain digits + comma decimal
+# Pattern 4: without prefix + dot-grouped thousands (no decimal)
+# Pattern 5: without prefix + comma-grouped thousands (no decimal)
+# Pattern 6: without prefix + plain digits + optional dot decimal (1-2 fraction digits)
+# Pattern 7: without prefix + plain digits + comma decimal
+_IDR_FORMATS = [
+    re.compile(rf"^{_IDR_PREFIX}({_DOT_GROUPED})(?:,(\d{{1,2}})|,-)?$", re.IGNORECASE),
+    re.compile(rf"^{_IDR_PREFIX}({_COMMA_GROUPED})$", re.IGNORECASE),
+    re.compile(rf"^{_IDR_PREFIX}(\d+)(?:\.(\d{{1,2}}))?$", re.IGNORECASE),
+    re.compile(rf"^{_IDR_PREFIX}(\d+),(\d{{1,2}})$", re.IGNORECASE),
+    re.compile(rf"^({_DOT_GROUPED})$", re.IGNORECASE),
+    re.compile(rf"^({_COMMA_GROUPED})$", re.IGNORECASE),
+    re.compile(r"^(\d+)(?:\.(\d{1,2}))?$"),
+    re.compile(r"^(\d+),(\d{1,2})$"),
+]
+
+
+def parse_idr_total(raw: str | None) -> Decimal | None:
+    """Deterministic full-match parser for IDR money totals.
+
+    Accepts full-match formats such as:
+        "Rp 18.500.000,-" -> 18500000
+        "Rp150.000,00"    -> 150000
+        "150.000"         -> 150000
+        "15,000,000"      -> 15000000
+        "18500000.0"      -> 18500000
+        "10000000.50"     -> 10000000.50
+    Refuses malformed/ambiguous values ("1e9", "15.00.000", "NaN",
+    "Infinity", negatives). Money amounts are never rounded;
+    fractional parts are kept exactly as written.
+    """
+    if raw is None or not isinstance(raw, str):
+        return None
+    s = raw.strip()
+    if not s:
+        return None
+
+    # Indexing with safe group access
+    for idx, pattern in enumerate(_IDR_FORMATS):
+        m = pattern.fullmatch(s)
+        if m is None:
+            continue
+
+        whole = m.group(1)
+        # Check if the group exists before accessing it
+        fraction = m.group(2) if len(m.groups()) >= 2 else None
+
+        # --- Normalise the whole part based on pattern type ---
+        if idx == 0:  # prefix + dot-grouped thousands -> remove dots
+            whole = whole.replace(".", "")
+        elif idx == 1:  # prefix + comma-grouped thousands -> remove commas
+            whole = whole.replace(",", "")
+        elif idx == 4:  # without prefix: dot-grouped thousands -> remove dots
+            whole = whole.replace(".", "")
+        elif idx == 5:  # without prefix: comma-grouped thousands -> remove commas
+            whole = whole.replace(",", "")
+        # idx 2,3,6,7: plain digits; no grouping separators to remove
+
+        # --- Handle fraction ---
+        if fraction is not None:
+            if len(fraction) > 2:
+                # More than 2 digits after separator -> treat as ambiguous/thousands, skip
+                continue
+            # Fraction is decimal part (1-2 digits)
+            normalized = f"{whole}.{fraction}"
+            try:
+                return Decimal(normalized)
+            except InvalidOperation:
+                return None
+        else:
+            # No fraction -> integer value
+            try:
+                return Decimal(whole)
+            except InvalidOperation:
+                return None
+
+    return None
+
 
 # Constants from docs/DECISIONS.md & docs/SECURITY.md
 PAYMENT_APPROVAL_THRESHOLD_IDR = Decimal("10000000")  # IDR 10,000,000
@@ -57,86 +148,6 @@ def can_confirm_regular_draft(role: str) -> bool:
 def can_view_logs(role: str) -> bool:
     """Only admin can view logs and costs."""
     return role == "admin"
-
-
-def parse_idr_total(raw: str | None) -> Decimal | None:
-    """Deterministic parsing of an IDR total string.
-    Examples:
-        "Rp150.000,00" -> 150000
-        "Rp15.000.000" -> 15000000
-        "15000000.00" -> 15000000
-        "18500000.0" -> 18500000
-        "10000000.50" -> 10000000.50
-        "1500.5" -> 1500.5
-        "150.000" -> 150000
-        "Rp150.000,00" -> 150000
-        "15,000,000" -> 15000000
-    Ambiguous, negative or malformed values return None.
-    """
-    if raw is None:
-        return None
-    s = raw.strip().upper().replace("RP", "").replace("IDR", "").replace(" ", "")
-    if not s:
-        return None
-    if s.startswith("-"):
-        return None
-
-    comma_idx = s.rfind(",")
-    dot_idx = s.rfind(".")
-
-    if comma_idx != -1 and dot_idx != -1:
-        # Both separators present: the last one is the decimal separator.
-        if comma_idx > dot_idx:
-            # Comma is decimal separator, dot is thousands (e.g. "150.000,00").
-            s = s.replace(".", "").replace(",", ".")
-        else:
-            # Dot is decimal separator, comma is thousands (e.g. "15,000,000.50").
-            s = s.replace(",", "")
-    elif comma_idx != -1:
-        # Only commas.
-        if s.count(",") > 1:
-            # Multiple commas -> thousands separators.
-            s = s.replace(",", "")
-        else:
-            parts = s.split(",")
-            if len(parts[1]) == 3 and len(parts[0]) <= 3:
-                # Likely thousands grouping like "150,000".
-                s = s.replace(",", "")
-            elif len(parts[1]) <= 2:
-                # Decimal comma like "150,50".
-                s = s.replace(",", ".")
-            else:
-                # Ambiguous.
-                return None
-    elif dot_idx != -1:
-        # Only dots.
-        if s.count(".") > 1:
-            # Multiple dots -> thousands separators.
-            s = s.replace(".", "")
-        else:
-            parts = s.split(".")
-            if len(parts[1]) == 3 and len(parts[0]) <= 3:
-                # Thousands grouping like "150.000".
-                s = s.replace(".", "")
-            elif len(parts[1]) <= 2:
-                # Decimal dot like "1500.50" / "18500000.0".
-                pass
-            else:
-                # Ambiguous (e.g. "150.0000").
-                return None
-    else:
-        # No separators.
-        pass
-
-    if not s.isdigit():
-        try:
-            value = Decimal(s)
-        except Exception:
-            return None
-        else:
-            return value
-    else:
-        return Decimal(s)
 
 
 def authorize_confirm_draft(

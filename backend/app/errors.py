@@ -23,6 +23,9 @@ def unauthorized_error(message: str) -> ApiError:
     return ApiError(status_code=401, error_code="UNAUTHORIZED", error=message, retryable=False)
 
 
+def not_found_error(message: str) -> ApiError:
+    return ApiError(status_code=404, error_code="NOT_FOUND", error=message, retryable=False)
+
 def forbidden_error(message: str) -> ApiError:
     return ApiError(status_code=403, error_code="FORBIDDEN", error=message, retryable=False)
 

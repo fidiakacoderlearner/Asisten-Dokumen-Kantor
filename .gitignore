@@ -15,3 +15,7 @@ venv/
 # Logs
 logs/
 *.log
+
+# Uploads
+backend/data/uploads/
+data/uploads/

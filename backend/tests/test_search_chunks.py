@@ -46,7 +46,7 @@ TestingSessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commi
 # Deterministic test vectors (768 dims)
 E1 = [1.0] + [0.0] * 767
 E2 = [0.0, 1.0] + [0.0] * 766
-
+E3 = [0.0, 0.0, 1.0] + [0.0] * 765
 
 def _make_doc(category: str, status: str = "parsed", filename: str = "doc.pdf") -> Document:
     return Document(
@@ -246,9 +246,9 @@ def test_max_distance_filters_results(db):
 
 def test_empty_result_when_nothing_within_max_distance(db):
     _seed_docs_and_chunks(db)
-    # e2 query: all e1 chunks distance 1, e2 chunk distance 0; set max_distance below 0
-    with patch("app.agents.search_utils.embed_query", return_value=E2):
-        results = search_chunks(db, role="admin", query="policy", max_distance=-0.1, top_k=10)
+    # E3 is orthogonal to every seeded chunk, so all distances are 1
+    with patch("app.agents.search_utils.embed_query", return_value=E3):
+        results = search_chunks(db, role="admin", query="policy", max_distance=0.5, top_k=10)
     assert results == []
 
 

@@ -6,15 +6,19 @@ import os
 import time
 import uuid
 from typing import Any
+from uuid import UUID
 
 from google import genai
 from google.genai import errors, types
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
-from sqlalchemy import delete
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models.document import Document, DocumentChunk
+from app.permissions import ROLE_DOCUMENT_CATEGORIES
+from app.schemas.contracts import SearchResult
 
 
 # ---------------------------------------------------------------------------
@@ -227,3 +231,67 @@ def index_document(db: Any, document_id: uuid.UUID, pages: list[dict[str, Any]])
         ))
 
     return len(chunk_records)
+
+def search_chunks(
+    db: Session,
+    role: str,
+    query: str,
+    top_k: int = 5,
+    max_distance: float | None = None,
+    document_ids: list[UUID] | None = None
+) -> list[SearchResult]:
+    """Search document chunks by vector similarity with role-based filtering."""
+    # 1. Check role
+    if role not in ROLE_DOCUMENT_CATEGORIES:
+        return []
+
+    # 2. Check query kosong
+    if not query.strip():
+        return []
+
+    # 3. Check document_ids kosong
+    if document_ids == []:
+        return []
+
+    # 4. Generate embedding
+    query_vec = embed_query(query)
+
+    # 5. Bangun query
+    allowed_categories = ROLE_DOCUMENT_CATEGORIES[role]
+    distance = DocumentChunk.embedding.cosine_distance(query_vec)
+
+    stmt = select(
+        DocumentChunk.document_id,
+        Document.filename.label("file"),
+        DocumentChunk.page,
+        DocumentChunk.source_snippet.label("snippet"),
+        distance
+    ).join(Document, DocumentChunk.document_id == Document.id)
+
+    stmt = stmt.where(
+        Document.status == "parsed",
+        Document.category.in_(allowed_categories),
+        DocumentChunk.page.is_not(None)
+    )
+
+    if document_ids is not None:
+        stmt = stmt.where(DocumentChunk.document_id.in_(document_ids))
+
+    if max_distance is not None:
+        stmt = stmt.where(distance <= max_distance)
+
+    stmt = stmt.order_by(distance).limit(top_k)
+
+    # 6. Mapping hasil
+    results = db.execute(stmt).all()
+    return [
+        SearchResult(
+            document_id=str(row.document_id),
+            file=row.file,
+            page=row.page,
+            snippet=row.snippet,
+            extracted_limit_idr=None,
+            approval_threshold_idr=None
+        )
+        for row in results
+    ]
